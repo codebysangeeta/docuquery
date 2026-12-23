@@ -92,3 +92,17 @@ def test_unexpected_error_is_shown_once_and_not_retried(monkeypatch: pytest.Monk
     app.run()
     assert llm.prompt == ""
     assert not app.exception
+
+
+def test_key_added_while_running_is_picked_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GEMINI_API_KEY", "")
+    app = start(monkeypatch, None)
+    assert not any("Google Gemini" in caption.value for caption in app.caption)
+
+    with_key = pipeline.Models(FakeEmbedder(), None, FakeLLM(REPLY))
+    monkeypatch.setattr(pipeline, "load_models", lambda _: with_key)
+    monkeypatch.setenv("GEMINI_API_KEY", "added-later")
+    app = click(app.run(), "Use sample documents")
+    app.chat_input[0].set_value("What is radon gas?").run()
+
+    assert any("Gemini (fake-llm)" in caption.value for caption in app.caption)

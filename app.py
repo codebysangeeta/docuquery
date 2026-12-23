@@ -11,7 +11,7 @@ from streamlit.delta_generator import DeltaGenerator
 
 from docuquery import pipeline
 from docuquery.citations import Citation
-from docuquery.config import get_settings
+from docuquery.config import Settings
 from docuquery.ingest import IngestError
 from docuquery.pipeline import Answer, AnswerMode, QuestionError
 
@@ -39,10 +39,36 @@ class Failure:
     message: str
 
 
-@st.cache_resource(show_spinner=False)
-def shared_models() -> pipeline.Models:
-    """Load the models once and share them between all visitors."""
-    return pipeline.load_models(get_settings())
+def load_settings() -> Settings:
+    """Read the settings afresh, so a key added while the app is running is picked up."""
+    try:
+        # Streamlit copies top-level secrets into environment variables, which Settings reads.
+        st.secrets.load_if_toml_exists()
+    except Exception as error:  # do not log the message, which could quote the key
+        logger.warning("The Streamlit secrets could not be read: %s", type(error).__name__)
+    return Settings()
+
+
+@st.cache_resource(show_spinner=False, max_entries=1)
+def shared_models(api_key: str) -> pipeline.Models:
+    """Load the models once and share them between all visitors, until the API key changes."""
+    if not api_key:
+        logger.warning("GEMINI_API_KEY is not set. Names in the secrets: %s", secret_names())
+    return pipeline.load_models(load_settings())
+
+
+def secret_names() -> list[str]:
+    """Names, never values, of the top-level secrets, to help find a misnamed key."""
+    try:
+        return sorted(st.secrets)
+    except Exception:  # there is no secrets file, or it is not valid TOML
+        return []
+
+
+def current_models(settings: Settings) -> pipeline.Models:
+    """Return the shared models for the current API key."""
+    key = settings.gemini_api_key
+    return shared_models(key.get_secret_value().strip() if key else "")
 
 
 def init_state() -> None:
@@ -52,9 +78,8 @@ def init_state() -> None:
         st.session_state.setdefault(key, value)
 
 
-def sidebar() -> Choices:
+def sidebar(settings: Settings, uses_gemini: bool) -> Choices:
     """Draw the sidebar and return what the visitor chose."""
-    settings = get_settings()
     with st.sidebar:
         st.header("Documents")
         uploads = st.file_uploader("Upload PDFs", type="pdf", accept_multiple_files=True)
@@ -80,7 +105,7 @@ def sidebar() -> Choices:
         )
         if st.button("Clear chat", use_container_width=True):
             st.session_state.messages = []
-        if shared_models().llm is not None:
+        if uses_gemini:
             st.caption(
                 "Questions and matching passages are sent to Google Gemini. "
                 "Please don't upload confidential files."
@@ -93,14 +118,17 @@ def sidebar() -> Choices:
     return Choices(documents, chunk_size, top_k, rerank, error_area)
 
 
-def sync_index(documents: dict[str, bytes], chunk_size: int) -> pipeline.DocuQuery:
+def sync_index(
+    settings: Settings, models: pipeline.Models, documents: dict[str, bytes], chunk_size: int
+) -> pipeline.DocuQuery:
     """Bring this visitor's index in line with the chosen documents, doing only new work."""
     state = st.session_state
     wanted = {name: hashlib.sha256(data).hexdigest() for name, data in documents.items()}
     removed = state.indexed.keys() - wanted.keys()
-    if "app" not in state or removed or state.chunk_size != chunk_size:
-        state.app = pipeline.create_pipeline(get_settings(), shared_models())
-        state.chunk_size, state.indexed, state.errors = chunk_size, {}, {}
+    outdated = state.get("models") is not models or state.chunk_size != chunk_size
+    if outdated or removed:
+        state.app = pipeline.create_pipeline(settings, models)
+        state.models, state.chunk_size, state.indexed, state.errors = models, chunk_size, {}, {}
 
     for name, digest in wanted.items():
         if state.indexed.get(name) == digest:
@@ -161,8 +189,10 @@ def main() -> None:
     st.title("DocuQuery")
     st.write("Ask questions about your PDFs and get answers with page citations.")
 
-    choices = sidebar()
-    app = sync_index(choices.documents, choices.chunk_size)
+    settings = load_settings()
+    models = current_models(settings)
+    choices = sidebar(settings, models.llm is not None)
+    app = sync_index(settings, models, choices.documents, choices.chunk_size)
     for error in st.session_state.errors.values():
         choices.error_area.error(error)
     if app.index.sources:
