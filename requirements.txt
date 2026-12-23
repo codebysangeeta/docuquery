@@ -1,0 +1,17 @@
+# App and API. Development tools are in requirements-dev.txt.
+streamlit==1.41.1
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+python-multipart==0.0.20
+pydantic-settings==2.7.1
+pypdf==5.1.0
+sentence-transformers==3.3.1
+transformers==4.57.6
+numpy==2.4.6
+faiss-cpu==1.9.0.post1
+rank-bm25==0.2.2
+google-genai==3.12.0
+httpx2==2.18.1
+# On Linux the default PyTorch build adds gigabytes of GPU libraries, so use the CPU build there.
+torch==2.16.0; sys_platform != "linux" or platform_machine != "x86_64"
+torch @ https://download.pytorch.org/whl/cpu/torch-2.16.0%2Bcpu-cp311-cp311-manylinux_2_28_x86_64.whl ; sys_platform == "linux" and platform_machine == "x86_64"

@@ -1,0 +1,14 @@
+.env
+.venv/
+venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.py[cod]
+.DS_Store
+*.faiss
+*.pkl
+data/
+
+eval/cache/
+.streamlit/secrets.toml
